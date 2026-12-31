@@ -22,6 +22,7 @@ from .image_latent_nodes import *
 from .load_video_nodes import LoadVideoUpload, LoadVideoPath, LoadVideoFFmpegUpload, LoadVideoFFmpegPath, LoadImagePath
 from .load_images_nodes import LoadImagesFromDirectoryUpload, LoadImagesFromDirectoryPath
 from .batched_nodes import VAEEncodeBatched, VAEDecodeBatched
+from .raw_frames import RawFrameConverter
 from .utils import ffmpeg_path, get_audio, hash_path, validate_path, requeue_workflow, \
         gifski_path, calculate_file_hash, strip_path, try_download_video, is_url, \
         imageOrLatent, BIGMAX, merge_filter_args, ENCODE_ARGS, floatOrInt, cached, \
@@ -534,13 +535,13 @@ class VideoCombine:
             else:
                 loop_args = []
             if video_format.get('input_color_depth', '8bit') == '16bit':
-                images = map(tensor_to_shorts, images)
+                images = map(RawFrameConverter(16), images)
                 if has_alpha:
                     i_pix_fmt = 'rgba64'
                 else:
                     i_pix_fmt = 'rgb48'
             else:
-                images = map(tensor_to_bytes, images)
+                images = map(RawFrameConverter(8), images)
                 if has_alpha:
                     i_pix_fmt = 'rgba'
                 else:
@@ -566,7 +567,6 @@ class VideoCombine:
                     "-s", f"{dimensions[0]}x{dimensions[1]}", "-r", str(frame_rate), "-i", "-"] \
                     + loop_args
 
-            images = map(lambda x: x.tobytes(), images)
             env=os.environ.copy()
             if  "environment" in video_format:
                 env.update(video_format["environment"])
@@ -578,7 +578,8 @@ class VideoCombine:
                     #memory or using 3 passes with intermediate file, but
                     #very long gifs probably shouldn't be encouraged
                     raise Exception("Formats which require a pre_pass are incompatible with Batch Manager.")
-                images = [b''.join(images)]
+                #Each frame is only valid until the next one is converted
+                images = [b''.join(map(bytes, images))]
                 os.makedirs(folder_paths.get_temp_directory(), exist_ok=True)
                 in_args_len = args.index("-i") + 2 # The index after ["-i", "-"]
                 pre_pass_args = args[:in_args_len] + video_format['pre_pass']
